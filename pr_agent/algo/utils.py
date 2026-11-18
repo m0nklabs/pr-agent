@@ -781,7 +781,7 @@ def _fix_key_value(key: str, value: str):
 
 
 # Control characters that are unambiguously illegal in YAML and never carry meaningful information on their own
-# (unlike the \x80-\x9f C1 range, which the "ninth fallback" below relies on being intact to repair latin-1/utf-8
+# (unlike the \x80-\x9f C1 range, which the "tenth fallback" below relies on being intact to repair latin-1/utf-8
 # mojibake - see try_fix_yaml). LLM output occasionally contains a stray byte in this range (e.g. 0x08 BACKSPACE),
 # most often introduced when an upstream diff-pruning step truncates the prompt mid multi-byte character, which
 # makes PyYAML's strict reader raise `ReaderError: unacceptable character ...` before any fallback gets a chance
@@ -895,6 +895,82 @@ def load_yaml(response_text: str, keys_fix_yaml: List[str] | None = None, first_
         return {}
     return data
 
+
+
+# Structure the reviewer/describe schemas actually emit. A line matching one
+# of these keys legitimately terminates a block scalar; anything else that
+# dedents is treated as content that escaped its scalar (fallback 1.6).
+_STRUCTURE_KEYS = frozenset({
+    'relevant_file', 'issue_header', 'issue_content', 'start_line', 'end_line',
+    'suggested_fix', 'existing_code', 'improved_code', 'relevant_lines_start',
+    'relevant_lines_end', 'label', 'why', 'suggestion_summary', 'suggestion_content',
+    'score', 'key_issues_to_review', 'security_concerns', 'estimated_effort_to_review',
+    'relevant_tests', 'description', 'title', 'changes_diagram', 'changes_summary',
+    'changes_title', 'pr_files', 'pr_ticket', 'code_suggestions', 'response',
+    'user_question', 'can_be_split', 'relevant_tests', 'no_reviewable_files',
+})
+_BLOCK_SCALAR_OPEN_RE = re.compile(r'^\s*[A-Za-z_][A-Za-z_0-9]*\s*:\s*\|[0-9+\-]*\s*$')
+_STRUCT_KEY_RE = re.compile(r'^\s*(?P<key>[A-Za-z_][A-Za-z_0-9]*)\s*:\s*(?:\|[0-9+\-]*\s*)?$')
+_LIST_ITEM_RE = re.compile(r'^\s*-\s')
+
+
+def _repair_dedented_block_scalars(text: str) -> str:
+    """Re-indent lines that dedented out of their block scalar.
+
+    The reviewer schema asks the model for replacement code inside
+    `suggested_fix: |` scalars. When that code contains dedented statements
+    or template-literal backticks, the model regularly emits a line whose
+    indentation drops below the scalar's content indent. YAML ends the scalar
+    there and the parse dies on the next token — see fallback 1.6 below for
+    the two production incidents.
+
+    The repair treats only known schema keys (and list items) as legitimate
+    structure that may terminate a block scalar; every other line that
+    dedents is pushed back into the scalar at the established content indent.
+    The repaired document is only used if it actually parses, so a false
+    repair costs one fallback and nothing else.
+    """
+    lines = text.split('\n')
+    out = []
+    key_indent = None
+    content_indent = None
+    for line in lines:
+        if key_indent is None:
+            if _BLOCK_SCALAR_OPEN_RE.match(line):
+                key_indent = len(line) - len(line.lstrip())
+                content_indent = None
+            out.append(line)
+            continue
+        if not line.strip():
+            out.append(line)
+            continue
+        indent = len(line) - len(line.lstrip())
+        if content_indent is None:
+            content_indent = indent if indent > key_indent else key_indent + 2
+            if indent < content_indent:
+                out.append(' ' * content_indent + line.lstrip())
+            else:
+                out.append(line)
+            continue
+        if indent <= key_indent:
+            if _LIST_ITEM_RE.match(line):
+                key_indent = None
+                content_indent = None
+                out.append(line)
+                continue
+            m = _STRUCT_KEY_RE.match(line)
+            if m and m.group('key').lower() in _STRUCTURE_KEYS:
+                key_indent = None
+                content_indent = None
+                out.append(line)
+                continue
+            out.append(' ' * content_indent + line.lstrip())
+            continue
+        if indent < content_indent:
+            out.append(' ' * content_indent + line.lstrip())
+            continue
+        out.append(line)
+    return '\n'.join(out)
 
 
 def try_fix_yaml(response_text: str,
@@ -1123,7 +1199,31 @@ def try_fix_yaml(response_text: str,
     except:
         pass
 
-    # ninth fallback - try to decode the response text with different encodings. GPT-5 can return text that is not utf-8 encoded.
+    # ninth fallback - re-indent dedented block-scalar content back into
+    # their scalar. Last-resort targeted repair for the failure seen on
+    # guardian-llmprovider-gateway #106 (2026-11-13, "expected <block end>,
+    # but found '<block mapping start>'") and hungryfoodtool #18
+    # (2026-11-18, "found character '`' that cannot start any token"): the
+    # model emits dedented statements or template-literal backticks inside a
+    # `suggested_fix: |` scalar, YAML ends the scalar at the dedented line
+    # and the parse dies on the next token. Runs AFTER every generic
+    # heuristic so it can never override an earlier fallback's output
+    # (regression 2026-11-18: placed early, it changed the result of
+    # test_wrong_indentation_code_block_scalar and broke two CI tests).
+    # Only known schema keys may terminate a scalar; everything else that
+    # dedents goes back in at the scalar's content indent. The repaired
+    # document is used only if it actually parses.
+    repaired = _repair_dedented_block_scalars(response_text)
+    if repaired != response_text:
+        try:
+            data = yaml.safe_load(repaired)
+            if data is not None:
+                get_logger().info("Successfully parsed AI prediction after re-indenting dedented block-scalar content")
+                return data
+        except:
+            pass
+
+    # tenth fallback - try to decode the response text with different encodings. GPT-5 can return text that is not utf-8 encoded.
     encodings_to_try = ['latin-1', 'utf-16']
     for encoding in encodings_to_try:
         try:
