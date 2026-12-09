@@ -72,13 +72,10 @@ from pr_agent.algo.prompt_fragments import render_diff_hunk_format
 from pr_agent.algo.repo_context import build_repo_context
 from pr_agent.algo.review_finding_state import (
     append_review_state,
+    newest_pr_piet_findings_state,
     normalize_findings,
     parse_review_state,
     reconcile_review_findings,
-<<<<<<< HEAD:pr_agent/tools/pr_reviewer.py
-    render_previous_findings,
-    newest_pr_piet_findings_state,
-=======
     render_lifecycle_summary,
     render_previous_findings,
 )
@@ -95,7 +92,6 @@ from pr_agent.algo.run_details import (
     init_run_details,
     record_command_failure,
     record_model_used,
->>>>>>> upstream/main:pr_agent/commands/pr_reviewer.py
 )
 from pr_agent.algo.run_output import (
     append_run_details,
@@ -428,8 +424,6 @@ class PRReviewer:
             "diff": "",  # empty diff for initial calculation
             "num_pr_files": self.git_provider.get_num_of_files(),
             "num_max_findings": get_settings().pr_reviewer.num_max_findings,
-            "previous_findings": self._load_previous_findings_context(),
-            "artifact_context": get_settings().get("ARTIFACTS.CONTEXT_TEXT", "") or "",
             "require_score": get_settings().pr_reviewer.require_score_review,
             "require_tests": get_settings().pr_reviewer.require_tests_review,
             "require_estimate_effort_to_review": get_settings().pr_reviewer.require_estimate_effort_to_review,
@@ -447,16 +441,14 @@ class PRReviewer:
             'require_can_be_split_review': get_settings().pr_reviewer.require_can_be_split_review,
             'require_security_review': get_settings().pr_reviewer.require_security_review,
             'require_todo_scan': get_settings().pr_reviewer.get("require_todo_scan", False),
-<<<<<<< HEAD:pr_agent/tools/pr_reviewer.py
-            'require_suggested_fix': str(get_settings().pr_reviewer.get('require_suggested_fix', False)).strip().lower() in ('true', '1', 'yes'),
-            'question_str': question_str,
-            'answer_str': answer_str,
-            "extra_instructions": get_settings().pr_reviewer.extra_instructions,
-=======
+            # PR-Piet: dynaconf/env may hand this over as a string, so coerce explicitly
+            # (a bare truthiness check would read "false" as enabled).
+            'require_suggested_fix': str(
+                get_settings().pr_reviewer.get('require_suggested_fix', False)
+            ).strip().lower() in ('true', '1', 'yes'),
             'min_finding_confidence': get_min_finding_confidence(),
             "extra_instructions": self._extra_instructions(),
             "artifact_context": get_artifact_context("pr_reviewer"),
->>>>>>> upstream/main:pr_agent/commands/pr_reviewer.py
             "skills_context": get_skills_context(),
             "repo_context": build_repo_context(self.git_provider),
             "previous_findings": previous_findings,
@@ -1188,28 +1180,6 @@ class PRReviewer:
             return None
         return newest_pr_piet_findings_state(bodies)
 
-    def _load_previous_findings_context(self) -> str:
-        """Return the findings stored by earlier reviews as a JSON block for the prompt, or "".
-
-        Ported from upstream qodo-ai/pr-agent. Without this the model never sees prior findings, so a
-        dedupe instruction in the prompt would be unenforceable.
-        """
-        value = get_settings().pr_reviewer.get("max_previous_findings_chars", 8000)
-        try:
-            max_chars = int(value)
-        except (TypeError, ValueError, OverflowError):
-            get_logger().warning(f"Invalid pr_reviewer.max_previous_findings_chars: {value!r}")
-            return ""
-        # No _review_finding_state_enabled() gate here: that gate is satisfied only when
-        # PR-Agent publishes its own comments, and PR-Piet runs with publish_output=false.
-        # The state comes from our own review-body marker instead.
-        if max_chars <= 0:
-            return ""
-        state = self._load_pr_piet_findings_state()
-        if state is None:
-            return ""
-        return render_previous_findings(state, max_chars)
-
     def _review_finding_state_enabled(self) -> bool:
         settings = get_settings()
         if not settings.config.publish_output:
@@ -1379,12 +1349,19 @@ class PRReviewer:
         except (TypeError, ValueError, OverflowError):
             get_logger().warning(f"Invalid pr_reviewer.max_previous_findings_chars: {value!r}")
             return ""
-        if max_chars <= 0 or not self._review_finding_state_enabled():
+        if max_chars <= 0:
             return ""
-        parsed = self._load_review_finding_state()
-        if parsed is None or not parsed.valid:
+        if self._review_finding_state_enabled():
+            parsed = self._load_review_finding_state()
+            if parsed is not None and parsed.valid:
+                return render_previous_findings(parsed.state, max_chars, self._load_dismissed_key_issues())
+        # PR-Piet runs with publish_output disabled and posts the review itself, so
+        # PR-Agent's own finding state is never written; the wrapper embeds the state in
+        # the review body instead. Fall back to it when the persistent route yields nothing.
+        state = self._load_pr_piet_findings_state()
+        if state is None:
             return ""
-        return render_previous_findings(parsed.state, max_chars, self._load_dismissed_key_issues())
+        return render_previous_findings(state, max_chars)
 
     def _load_dismissed_key_issues(self) -> list[Finding]:
         """Return inline key issues whose threads indicate an eligible dismissal, newest first.
@@ -1696,17 +1673,17 @@ class PRReviewer:
             self._load_valid_review_yaml(prediction)
             self.prediction = prediction
         elif not self.partial_files_list and not set(self.remaining_files_list).difference(deleted_files):
-            # Filtered files and deletion-only notices provide no source to review.
-            # Skip the model chain, but retain fallback for omitted source changes.
-            get_logger().info(f"PR has no analyzable files: {self.pr_url}, skipping review")
-            self._review_done = True
-        else:
-<<<<<<< HEAD:pr_agent/tools/pr_reviewer.py
-            get_logger().warning(
-                f"No reviewable diff for PR: {self.pr_url} - every changed file was "
-                f"filtered out; reporting a no-op review instead of failing the run"
-            )
+            # PR-PIET: a PR with nothing to review is not a model failure, so
+            # the action reports a no-op review instead of failing the run.
+            # Upstream added the equivalent branch itself; we keep our
+            # prediction so submit_review.py can render "nothing to review",
+            # while the genuine empty-diff case below keeps upstream's raise
+            # (it must fall back to another model).
+            get_logger().info(f"PR has no analyzable files: {self.pr_url}, reporting a no-op review")
             self.prediction = self._no_reviewable_files_prediction()
+        else:
+            get_logger().warning(f"Empty diff for PR: {self.pr_url}")
+            raise FallbackEligibleError(f"No PR diff fits the /review request for {model}")
 
     @staticmethod
     def _no_reviewable_files_prediction() -> str:
@@ -1724,9 +1701,7 @@ class PRReviewer:
             "  no_reviewable_files: true\n"
             "  security_concerns: |\n"
             "    No reviewable files in this PR.\n"
-=======
-            get_logger().warning(f"Empty diff for PR: {self.pr_url}")
-            raise FallbackEligibleError(f"No PR diff fits the /review request for {model}")
+        )
 
     def _review_progress_body(self, line: str) -> str:
         """Render the temporary review placeholder plus the current chunk progress line."""
@@ -1755,7 +1730,6 @@ class PRReviewer:
             body_builder=self._review_progress_body,
             label="review",
             completed=completed,
->>>>>>> upstream/main:pr_agent/commands/pr_reviewer.py
         )
 
     async def _prepare_chunked_prediction(self, model: str,

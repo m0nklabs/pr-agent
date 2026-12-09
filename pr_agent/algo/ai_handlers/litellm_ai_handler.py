@@ -3514,24 +3514,6 @@ class LiteLLMAIHandler(BaseAiHandler):
                 # enable_claude_extended/adaptive_thinking settings. Skip supported GPT-5/GPT-6
                 # models here so a config-registered model cannot overwrite the
                 # reasoning_effort normalization of its dedicated branch.
-<<<<<<< HEAD
-                #
-                # config.reasoning_max_tokens and reasoning_effort are mutually
-                # exclusive downstream: an OpenAI-compatible gateway forwarding both
-                # to OpenRouter is rejected with "Only one of reasoning.effort and
-                # reasoning.max_tokens can be specified" (measured 2026-10-27 on
-                # openrouter/z-ai/glm-5.3-flash). The token budget wins, mirroring
-                # _apply_openrouter_request_controls for true OpenRouter routes.
-                _cfg_reasoning_max_tokens = self._coerce_token_value(
-                    get_settings().config.get("reasoning_max_tokens", 0)
-                )
-                if _cfg_reasoning_max_tokens > 0:
-                    get_logger().info(
-                        f"Skipping reasoning_effort for {model}: config.reasoning_max_tokens="
-                        f"{_cfg_reasoning_max_tokens} takes precedence (mutually exclusive params)."
-                    )
-                elif not (is_gpt5_model or is_gpt6_astra) and (
-=======
                 reasoning_aliases = (
                     (reasoning_model, reasoning_model.removesuffix("_thinking"))
                     if non_native_gpt6_model and not preserved_gpt6_alias else (reasoning_model,)
@@ -3572,8 +3554,22 @@ class LiteLLMAIHandler(BaseAiHandler):
                             if isinstance(entry, dict) and "supports_reasoning" in entry:
                                 terra_reasoning_support = entry["supports_reasoning"] is True
                                 break
-                if not (is_gpt5_model or is_gpt6_model) and (
->>>>>>> upstream/main
+                #
+                # config.reasoning_max_tokens and reasoning_effort are mutually
+                # exclusive downstream: an OpenAI-compatible gateway forwarding both
+                # to OpenRouter is rejected with "Only one of reasoning.effort and
+                # reasoning.max_tokens can be specified" (measured 2026-10-27 on
+                # openrouter/z-ai/glm-5.3-flash). The token budget wins, mirroring
+                # _apply_openrouter_request_controls for true OpenRouter routes.
+                _cfg_reasoning_max_tokens = self._coerce_token_value(
+                    get_settings().config.get("reasoning_max_tokens", 0)
+                )
+                if _cfg_reasoning_max_tokens > 0:
+                    get_logger().info(
+                        f"Skipping reasoning_effort for {model}: config.reasoning_max_tokens="
+                        f"{_cfg_reasoning_max_tokens} takes precedence (mutually exclusive params)."
+                    )
+                elif not (is_gpt5_model or is_gpt6_model) and (
                     self._grok_reasoning_levels_for(reasoning_model) is not None
                     or not (non_native_gpt6_model and bridge_model in GPT6_SOL_TIER_MODELS)
                     and (not preserved_gpt6_alias or terra_reasoning_support is True)
@@ -3772,7 +3768,6 @@ class LiteLLMAIHandler(BaseAiHandler):
                         openrouter_reasoning_effort,
                     )
 
-<<<<<<< HEAD
                 # OpenAI-compatible custom endpoints (e.g. a self-hosted
                 # OpenAI-compat gateway fronting reasoning models): opt-in
                 # reasoning budget via config.reasoning_max_tokens. Without
@@ -3783,23 +3778,19 @@ class LiteLLMAIHandler(BaseAiHandler):
                 # extra_body.reasoning through to the upstream unchanged.
                 # Inert unless config.reasoning_max_tokens > 0.
                 if isinstance(model, str) and model.startswith("openai/"):
-                    try:
-                        _reasoning_max_tokens = int(get_settings().config.get("reasoning_max_tokens", 0))
-                    except (TypeError, ValueError):
-                        _reasoning_max_tokens = 0
+                    _reasoning_max_tokens = self._coerce_token_value(
+                        get_settings().config.get("reasoning_max_tokens", 0)
+                    )
                     if _reasoning_max_tokens > 0:
-                        _extra_body = kwargs.get("extra_body") or {}
-                        _extra_body.setdefault("reasoning", {})["max_tokens"] = _reasoning_max_tokens
-                        kwargs["extra_body"] = _extra_body
+                        reasoning_extra_body = kwargs.get("extra_body") or {}
+                        reasoning_extra_body.setdefault("reasoning", {})["max_tokens"] = _reasoning_max_tokens
+                        kwargs["extra_body"] = reasoning_extra_body
                         get_logger().info(
                             f"Applying reasoning budget for {model}: reasoning.max_tokens={_reasoning_max_tokens}"
                         )
 
-                get_logger().debug("Prompts", artifact={"system": system, "user": user})
-=======
                 if not hide_message_logs:
                     get_logger().debug("Prompts", artifact={"system": system, "user": user})
->>>>>>> upstream/main
 
                     if get_verbosity_level() >= 2:
                         get_logger().info(f"\nSystem prompt:\n{system}")

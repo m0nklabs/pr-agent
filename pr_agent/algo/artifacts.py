@@ -300,30 +300,6 @@ def inject_artifact_context() -> None:
             "ARTIFACTS.TARGET_COMMANDS",
             ["pr_reviewer", "pr_description", "pr_code_suggestions", "pr_questions"]
         )
-<<<<<<< HEAD
-        if isinstance(target_tools, str):
-            target_tools = [t.strip() for t in target_tools.split(",") if t.strip()]
-        target_tools = {str(t).lower() for t in target_tools}
-        separator = "\n======\n\n"
-        # The reviewer gets the artifact as its own, explicitly untrusted prompt section
-        # (see pr_reviewer_prompts.toml -> {{ artifact_context }}). Everything else keeps
-        # the appended form. The artifact is built from PR-controlled code, so it must not
-        # share the trust level of the operator's own instructions.
-        get_settings().set("ARTIFACTS.CONTEXT_TEXT", artifact_text)
-        for key in get_settings():
-            setting = get_settings().get(key)
-            if isinstance(setting, dynaconf.DataDict):
-                if key.lower() == "pr_reviewer" and key.lower() in target_tools:
-                    continue
-                if key.lower() in target_tools and hasattr(setting, 'extra_instructions'):
-                    extra_instructions = str(setting.extra_instructions or "")
-                    if artifact_text not in extra_instructions:
-                        setting.extra_instructions = (
-                            extra_instructions + separator + artifact_text
-                            if extra_instructions else artifact_text
-                        )
-        get_logger().info(f"Injected artifact context into tools: {target_tools}")
-=======
         default_target_commands = _artifact_target_commands(
             target_commands, frozenset(SUPPORTED_ARTIFACT_COMMANDS)
         )
@@ -342,8 +318,11 @@ def inject_artifact_context() -> None:
         by_command = {command: contexts for command, contexts in by_command.items() if contexts}
         if not by_command:
             return
+        # The artifact is built from PR-controlled code and must never share the trust level of
+        # the operator's own instructions. It is therefore never appended to extra_instructions
+        # for any command; each targeted command reads its own entry and renders it as a separate
+        # untrusted prompt section (see the artifact_context blocks in the prompt templates).
         _artifact_context.set(by_command)
         get_logger().info(f"Injected artifact context into commands: {sorted(by_command)}")
->>>>>>> upstream/main
     except (OSError, ValueError, TypeError) as e:
         get_logger().warning(f"Failed to process artifacts: {e}", exc_info=True)

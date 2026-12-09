@@ -138,22 +138,6 @@ async def _handle_configured_command(url, command):
     return await _handle_request(url, command_args)
 
 
-<<<<<<< HEAD
-async def _run_auto_tool(tool_class, pr_url, *, fatal=True):
-    """Run a direct auto tool.
-
-    ``fatal=True`` keeps the original semantics: the exception propagates and the
-    GitHub Action fails. The review keeps that behaviour (a model failure must be
-    a red run, never a silent degradation).
-
-    ``fatal=False`` isolates an auxiliary tool. The runner executes every enabled
-    tool inside one step, so an exception from an auxiliary tool used to abort the
-    step before the review ran: measured 2026-11-08 on m0nklabs/lastsync#6, a PR
-    that only touches .gitignore. pr-agent filtered the file out, the resulting
-    empty diff made /describe return no prediction, pr_description raised, and the
-    review never started. An auxiliary failure is now logged and the run continues.
-    """
-=======
 def _mark_action_failed():
     status = _action_status.get()
     if status is not None:
@@ -192,14 +176,25 @@ def _fail_on_recorded_command_error():
         _mark_action_failed()
 
 
-async def _run_auto_command(command_class, pr_url):
-    """Run a direct auto command while preserving GitHub Action failure semantics."""
+async def _run_auto_command(command_class, pr_url, *, fatal=True):
+    """Run a direct auto command while preserving GitHub Action failure semantics.
+
+    ``fatal=True`` keeps the semantics above: the exception propagates and the
+    GitHub Action fails. The review keeps that behaviour (a model failure must be
+    a red run, never a silent degradation).
+
+    ``fatal=False`` isolates an auxiliary command. The runner executes every enabled
+    command inside one step, so an exception from an auxiliary command used to abort
+    the step before the review ran: measured 2026-11-08 on m0nklabs/lastsync#6, a PR
+    that only touches .gitignore. pr-agent filtered the file out, the resulting empty
+    diff made /describe return no prediction, pr_description raised, and the review
+    never started. An auxiliary failure is now logged and the run continues.
+    """
     # Install a fresh collector so `command_failed()` below cannot read a verdict left
     # behind by a previous command; the command replaces it with its own on entry.
     init_run_details()
     _refresh_shared_provider(pr_url)
     _normalize_boolean_settings()
->>>>>>> upstream/main
     try:
         # Like PRAgent.handle_request: the LiteLLM handler reads pr_url from the log
         # context to build the session id.
@@ -208,21 +203,23 @@ async def _run_auto_command(command_class, pr_url):
     except IncompletePullRequestFilesError as error:
         await asyncio.to_thread(publish_incomplete_files_comment, pr_url, error)
         raise
-<<<<<<< HEAD
     except Exception as error:
         if fatal:
             raise
+        # An isolated auxiliary command: log it and leave the run to the remaining
+        # commands, so its failure suppresses neither the review output nor the exit
+        # behaviour the review decides. Its fresh collector is left behind above, so
+        # `_fail_on_recorded_command_error()` of the next command cannot read it.
         get_logger().warning(
-            f"{tool_class.__name__} failed and was skipped; continuing with the "
-            f"remaining tools: {error}",
+            f"{command_class.__name__} failed and was skipped; continuing with the "
+            f"remaining commands: {error}",
             exc_info=True,
         )
-=======
+        return
     if result is False:
         _mark_action_failed()
     _fail_on_recorded_command_error()
 
->>>>>>> upstream/main
 
 async def _run_review_commands(event_payload):
     action = event_payload.get("action")
@@ -534,18 +531,11 @@ async def run_action():
 
                 # invoke by default describe and review
                 if auto_describe is None or is_true(auto_describe):
-<<<<<<< HEAD
-                    await _run_auto_tool(PRDescription, pr_url, fatal=False)
-                if auto_review is None or is_true(auto_review):
-                    await _run_auto_tool(PRReviewer, pr_url)
-                if auto_improve is None or is_true(auto_improve):
-                    await _run_auto_tool(PRCodeSuggestions, pr_url, fatal=False)
-=======
-                    await _run_auto_command(PRDescription, pr_url)
+                    # An auxiliary failure must not suppress the review that follows it.
+                    await _run_auto_command(PRDescription, pr_url, fatal=False)
                 # /improve runs /review, so either flag runs the one review.
                 if auto_review is None or is_true(auto_review) or is_true(auto_improve):
                     await _run_auto_command(PRReviewer, pr_url)
->>>>>>> upstream/main
         else:
             get_logger().info(f"Skipping action: {action}")
 
@@ -653,18 +643,11 @@ async def run_action():
         )
 
         if auto_describe is None or is_true(auto_describe):
-<<<<<<< HEAD
-            await _run_auto_tool(PRDescription, pr_url, fatal=False)
-        if auto_review is None or is_true(auto_review):
-            await _run_auto_tool(PRReviewer, pr_url)
-        if auto_improve is None or is_true(auto_improve):
-            await _run_auto_tool(PRCodeSuggestions, pr_url, fatal=False)
-=======
-            await _run_auto_command(PRDescription, pr_url)
+            # An auxiliary failure must not suppress the review that follows it.
+            await _run_auto_command(PRDescription, pr_url, fatal=False)
         # /improve runs /review, so either flag runs the one review.
         if auto_review is None or is_true(auto_review) or is_true(auto_improve):
             await _run_auto_command(PRReviewer, pr_url)
->>>>>>> upstream/main
 
 
 def _inject_ci_conclusion(conclusion):

@@ -27,7 +27,7 @@ aparte `/improve`-call.
      `UNCERTAIN:`-markering niet consequent in de output (het model benoemt
      twijfel intern in de reasoning, maar drukt het zelden in `issue_content`);
      de best-effort-fix-kant werkt, de onzekerheids-vlag niet betrouwbaar.
-2. `pr_agent/tools/pr_reviewer.py`
+2. `pr_agent/commands/pr_reviewer.py` (was `pr_agent/tools/pr_reviewer.py` tot upstream 69c4becd)
    - `self.vars` krijgt `'require_suggested_fix':
      get_settings().pr_reviewer.get('require_suggested_fix', False)`
      (string-safe gecoerceerd, zoals `is_true()`).

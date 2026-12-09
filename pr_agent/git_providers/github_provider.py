@@ -115,17 +115,6 @@ def _next_page_url(headers: dict) -> str:
     return ""
 
 
-<<<<<<< HEAD
-
-class _ReviewAnchor:
-    """Minimale vervanger voor een issue-comment in het incremental-pad."""
-
-    __slots__ = ("body", "created_at")
-
-    def __init__(self, *, body: str, created_at):
-        self.body = body
-        self.created_at = created_at
-=======
 def _is_github_rate_limit_error(error: GithubException) -> bool:
     """Recognize rate-limited 403 responses without retrying ordinary permission failures."""
     if isinstance(error, RateLimitExceededException) or error.status == 429:
@@ -163,7 +152,25 @@ def _ensure_utc(dt: datetime | None) -> datetime | None:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC)
->>>>>>> upstream/main
+
+
+class _ReviewAnchor:
+    """Stand-in for an issue comment in the incremental-review anchor path.
+
+    PR-Piet posts its review as a formal GitHub review and deletes PR-Agent's guide
+    comment on purpose (one-post policy), so the anchor can be a `PullRequestReview`.
+    That object carries `submitted_at` instead of `created_at`, while the incremental
+    path reads `created_at` (commit range) and `html_url` (the "nothing changed"
+    notice), so a matching review is wrapped here to carry the fields those callers
+    expect.
+    """
+
+    __slots__ = ("body", "created_at", "html_url")
+
+    def __init__(self, *, body: str, created_at: datetime, html_url: str = ""):
+        self.body = body
+        self.created_at = created_at
+        self.html_url = html_url
 
 
 class GithubProvider(GitProvider):
@@ -563,41 +570,6 @@ class GithubProvider(GitProvider):
             self.comments = list(self.pr.get_issue_comments())
         identifiers = get_pr_review_comment_identifiers(full=full, incremental=incremental)
         for index in range(len(self.comments) - 1, -1, -1):
-<<<<<<< HEAD
-            if comment_matches_any_identity(self.comments[index].body, identifiers):
-                return self.comments[index]
-        # PR-Piet patch (#6, 2026-10-03): pr-piet verwijdert de pr-agent
-        # guide-comments bewust (één-post-beleid) en post de review als
-        # FORMELE GitHub-review. Zonder deze tak vindt de incrementele
-        # review (push_commands "/review -i") nooit een anker en draait elke
-        # push een volledige review. Formele reviews dragen dezelfde
-        # identity-marker (pr-piet schrijft hem in de review-body).
-        for review in reversed(self._review_anchors(identifiers)):
-            return review
-        return None
-
-    def _review_anchors(self, identifiers):
-        """Formele reviews die als incrementeel anker kunnen dienen.
-
-        PullRequestReview heeft geen `created_at` (wel `submitted_at`), dus
-        we wikkelen ze in een lichte anchor met de velden die het
-        incremental-pad gebruikt (`body`, `created_at`).
-        """
-        try:
-            reviews = list(self.pr.get_reviews())
-        except Exception as exc:  # noqa: BLE001 - anker is optioneel
-            get_logger().debug(f"kon reviews niet ophalen voor incremental anker: {exc}")
-            return []
-        anchors = []
-        for review in reviews:
-            if not comment_matches_any_identity(review.body or "", identifiers):
-                continue
-            submitted = getattr(review, "submitted_at", None) or getattr(review, "created_at", None)
-            anchors.append(
-                _ReviewAnchor(body=review.body or "", created_at=submitted)
-            )
-        return anchors
-=======
             comment = self.comments[index]
             if not comment_matches_any_identity(comment.body, identifiers):
                 continue
@@ -606,7 +578,50 @@ class GithubProvider(GitProvider):
                     return comment
             except RuntimeError:
                 get_logger().debug("Could not verify the author of a GitHub review anchor")
-        return None
+        # PR-Piet patch (#6, 2026-10-03): PR-Piet deletes PR-Agent's guide comments on
+        # purpose (one-post policy) and publishes the review as a FORMAL GitHub review.
+        # Without this branch the incremental review (push_commands "/review -i") never
+        # finds an anchor and every push runs a full review instead. A formal review
+        # carries the same identity marker, because PR-Piet writes it into the review
+        # body it submits.
+        anchors = self._review_anchors(identifiers)
+        return anchors[-1] if anchors else None
+
+    def _review_anchors(self, identifiers: tuple[str, ...]) -> list:
+        """Return the formal reviews usable as an incremental anchor, oldest first.
+
+        PR-Piet removes the issue comment PR-Agent posts, so `get_previous_review`
+        falls through to here. Author verification mirrors the issue-comment branch:
+        a marker anyone can paste into a review body does not make that review ours.
+        A review whose author cannot be verified, or whose submission time GitHub did
+        not report, is skipped rather than guessed at, leaving the caller with no
+        anchor (a full review) instead of a wrong commit range.
+        """
+        try:
+            reviews = list(self.pr.get_reviews())
+        except (GithubException, RequestException, AttributeError, TypeError) as error:
+            # The anchor is optional: a failed review read must not fail the command.
+            # TypeError covers an endpoint that answered with something not iterable.
+            get_logger().debug(f"Could not list reviews for the incremental anchor: {error}")
+            return []
+        anchors = []
+        for review in reviews:
+            body = review.body or ""
+            if not comment_matches_any_identity(body, identifiers):
+                continue
+            try:
+                if not self.is_comment_authored_by_pr_agent(review):
+                    continue
+            except RuntimeError:
+                get_logger().debug("Could not verify the author of a GitHub review anchor")
+                continue
+            submitted = getattr(review, "submitted_at", None) or getattr(review, "created_at", None)
+            if not isinstance(submitted, datetime):
+                get_logger().debug("Skipping a GitHub review anchor without a submission time")
+                continue
+            anchors.append(_ReviewAnchor(body=body, created_at=_ensure_utc(submitted),
+                                         html_url=getattr(review, "html_url", "") or ""))
+        return anchors
 
     @staticmethod
     def _file_collection_marker(pr) -> tuple[str, str, str, int]:
@@ -618,7 +633,6 @@ class GithubProvider(GitProvider):
                 or isinstance(count, bool) or not isinstance(count, int) or count < 0):
             raise IncompletePullRequestFilesError("GitHub returned invalid pull-request revision metadata")
         return (*revision, count)
->>>>>>> upstream/main
 
     def _get_complete_files(self):
         if context.exists():

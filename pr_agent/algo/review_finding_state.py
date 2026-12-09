@@ -26,11 +26,8 @@ _STATE_MARKER_NAMESPACE = "<!-- pr-agent-review-state"
 _WHITESPACE_RE = re.compile(r"\s+")
 _VALID_STATES = {"ACTIVE", "RESOLVED"}
 _FINDING_HEADER_RE = re.compile(r"\*\*(?P<header>[^*\n]+)\*\*\n\n(?P<content>.*)", re.DOTALL)
-<<<<<<< HEAD
-=======
 # The reviewer stores this header in English so a finding id does not depend on the response language.
 _STORED_POSSIBLE_ISSUE_HEADER = "**Possible Issue**\n\n"
->>>>>>> upstream/main
 
 
 @dataclass(frozen=True)
@@ -296,7 +293,6 @@ def reconcile_review_findings(
     )
 
 
-<<<<<<< HEAD
 _PR_PIET_STATE_RE = re.compile(r"<!--\s*pr-piet-findings:v1\s*(\{.*?\})\s*-->", re.DOTALL)
 _PR_PIET_FINDING_SKELETON = "**{header}**\n\n{content}"
 
@@ -354,8 +350,6 @@ def newest_pr_piet_findings_state(review_bodies: Iterable[str]) -> dict[str, Any
     return newest
 
 
-=======
->>>>>>> upstream/main
 def _previous_finding_entry(finding: Mapping[str, Any]) -> dict[str, Any]:
     match = _FINDING_HEADER_RE.fullmatch(finding["body"])
     entry = {
@@ -374,19 +368,6 @@ def _previous_finding_entry(finding: Mapping[str, Any]) -> dict[str, Any]:
 def render_previous_findings(
     state: Mapping[str, Any] | None,
     max_chars: int,
-<<<<<<< HEAD
-    dismissed: Iterable[Mapping[str, Any]] = (),
-) -> str:
-    """Return the stored findings as a JSON block for the /review prompt, empty when none fit.
-
-    Ported from upstream qodo-ai/pr-agent (render_previous_findings). Active findings come first, then
-    dismissed ones, then resolved ones, each newest first. Each finding is split back into the
-    `issue_header` and `issue_content` the model emitted, so it can repeat a still-valid finding verbatim
-    and keep its identity across runs. The block stays within `max_chars` (0 disables it).
-
-    Note: this fork has no review-thread API, so callers pass no `dismissed` entries; the parameter is kept
-    so a later full upstream sync does not have to change the signature.
-=======
     dismissed: Iterable[Finding | Mapping[str, Any]] = (),
 ) -> str:
     """Return the stored findings as a JSON block for the /review prompt, empty when none fit.
@@ -397,7 +378,6 @@ def render_previous_findings(
     Each finding is split back into the `issue_header` and `issue_content` the model emitted, so it can
     repeat a still-valid finding verbatim and keep its identity across runs. The block stays within
     `max_chars` (0 disables it).
->>>>>>> upstream/main
     """
     if max_chars <= 0:
         return ""
@@ -406,14 +386,9 @@ def render_previous_findings(
         normalized = normalize_finding(finding)
         if normalized is not None:
             normalized["state"] = "DISMISSED"
-<<<<<<< HEAD
-            if finding.get("reply"):
-                normalized["reply"] = finding["reply"]
-=======
             reply = finding.reply if isinstance(finding, Finding) else finding.get("reply")
             if reply:
                 normalized["reply"] = reply
->>>>>>> upstream/main
             dismissed_by_id.setdefault(normalized["finding_id"], normalized)
     findings = [finding for finding in (state or {}).get("findings", [])
                 if finding.get("finding_id") not in dismissed_by_id]
