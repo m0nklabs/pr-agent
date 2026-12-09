@@ -1,33 +1,52 @@
-# PR-Piet fork-patch
+# PR-Piet fork patches
 
-Deze fork wijkt minimaal af van upstream [The-PR-Agent/pr-agent](https://github.com/The-PR-Agent/pr-agent).
-Doel: **één modelcall** (`/review`) levert per key-issue óók een exacte fix
-(`suggested_fix`), zodat de PR-Piet-stack (m0nklabs/pr-piet) daar
-` ```suggestion ``` `-fences met GitHub "Apply"-knop van kan bouwen — zonder de
-aparte `/improve`-call.
+This fork diverges from upstream [The-PR-Agent/pr-agent](https://github.com/The-PR-Agent/pr-agent)
+on purpose, and as little as possible. Goal: **one model call** (`/review`)
+returns, per key issue, the exact replacement code, so the PR-Piet stack
+(`m0nklabs/pr-piet`) can build ` ```suggestion ``` ` fences with GitHub's
+"Apply" button — without the separate `/improve` call.
 
-## Wijzigingen t.o.v. upstream
+After the 2026-12-09 sync (upstream `c5af43a1`) the fix field is no longer a
+fork-specific `suggested_fix`: upstream's `existing_code`/`improved_code` pair
+carries it, and the prompt asks for a best-effort replacement under the same
+`require_suggested_fix` gate. `m0nklabs/pr-piet` reads both names
+(`submit_review.py`, PR #23), so Apply buttons survive either side.
+
+## Deltas from upstream
 
 1. `pr_agent/settings/pr_reviewer_prompts.toml`
-   - `KeyIssuesComponentLink` krijgt een conditioneel veld `suggested_fix`
-     (Jinja `{%- if require_suggested_fix %}`), incl. voorbeelden in de
-     system-prompt en het `duplicate_prompt_examples`-blok.
-   - **Copilot-stijl (commit `1181155`, 2026-08-28):** de beschrijving van
-     `suggested_fix` laat het model niet meer "empty string" gebruiken bij
-     onzekerheid. In plaats daarvan: ALWAYS een concrete best-effort fix geven,
-     óók voor een mogelijke/onzekere bevinding, en de bevinding markeren met een
-     duidelijke onzekerheids-marker in `issue_content` (`UNCERTAIN: ...` /
-     `not verified`). Empty alleen als er écht geen code-change de bevinding
-     adresseert. Aanleiding: PR #8 (guardian-llmprovider-gateway) produceerde
-     een key-issue met een lege `suggested_fix` (geen Apply-knop) omdat het
-     model de "use empty string"-uitweg koos bij een onzekere bevinding.
-   - E2E-bewijs (m0nklabs/pr-piet-test, probes met de fork): een bevinding
-     krijgt nu wél een gevulde `suggested_fix` → ` ```suggestion ``` `-fence met
-     Apply-knop. **Bekende beperking:** deepseek-v4-flash-0731 zet de
-     `UNCERTAIN:`-markering niet consequent in de output (het model benoemt
-     twijfel intern in de reasoning, maar drukt het zelden in `issue_content`);
-     de best-effort-fix-kant werkt, de onzekerheids-vlag niet betrouwbaar.
-2. `pr_agent/tools/pr_reviewer.py`
+   - Under `{%- if require_suggested_fix %}` the `improved_code` field is
+     described as a mandatory best-effort replacement (never "empty string
+     because I am unsure"), with an explicit example for an uncertain finding.
+     Uncertainty is expressed in `issue_content` (`UNCERTAIN: ...` /
+     `not verified`), Copilot-style. Origin: guardian-llmprovider-gateway PR #8
+     produced a finding with an empty fix, i.e. no Apply button.
+   - **Known limitation** (measured with deepseek-v4-flash-0731): the model does
+     not consistently emit the `UNCERTAIN:` marker; the best-effort fix half
+     works, the uncertainty marker is unreliable model behaviour, not a prompt
+     bug.
+   - The `issue_header` schema field requires one of `[verified-bug]` /
+     `[hypothetical]` / `[backlog]`, because the verdict grader keys on it.
+2. `pr_agent/agent/command_registry.py`
+   - `"review2": CommandSpec(PRReviewer, ...)` — the manual second-opinion
+     alias. The caller (PR-Piet's reusable workflow, tier-2 job) sets
+     `config.model` to the tier-2 model, so the alias only has to select the
+     review command. Without the entry pr-agent logs `Unknown command: review2`;
+     a host-side rewrite of the event payload does not work because
+     actions/runner re-materialises `event.json` before every action step
+     (`ExecutionContext.WriteWebhookPayload`, `ActionRunner.cs`).
+3. `pr_agent/algo/review_finding_state.py`
+   - `parse_pr_piet_findings_state` / `newest_pr_piet_findings_state`: PR-Piet
+     runs with `publish_output=false` and writes its finding state into its own
+     review body (`<!-- pr-piet-findings:v1 ... -->`). Upstream only reads issue
+     comments, so the fork parses review bodies too. Used by
+     `_load_previous_findings_context` as a fallback after upstream's route.
+4. `pr_agent/git_providers/github_provider.py`
+   - `get_previous_review` falls back to formal **review** bodies as the
+     incremental anchor when no issue comment carries a pr-agent marker
+     (PR-Piet deletes the guide comment). Uses upstream's authorship check and
+     `_ensure_utc`.
+2. `pr_agent/commands/pr_reviewer.py` (was `pr_agent/tools/pr_reviewer.py` tot upstream 69c4becd)
    - `self.vars` krijgt `'require_suggested_fix':
      get_settings().pr_reviewer.get('require_suggested_fix', False)`
      (string-safe gecoerceerd, zoals `is_true()`).
