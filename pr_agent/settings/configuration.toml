@@ -3,6 +3,15 @@
 # Your repository configuration should only include options you wish to override from the defaults.
 
 [config]
+# PR-PIET: opt-in reasoning budget for models routed through the gateway's
+# OpenAI-compatible path (`openai/<id>`). Mutually exclusive with a reasoning
+# effort: when this is > 0, no effort parameter is attached for that route.
+# 0 = disabled (default).
+reasoning_max_tokens = 0
+# PR-PIET: model ids that must be streamed even though they are not in
+# upstream's built-in streaming set (gateway models whose reasoning outlives
+# the non-streaming wall). Empty = disabled (default).
+additional_streaming_models = []
 max_webhook_request_body_bytes = 5242880 # maximum request body accepted by webhook servers (5 MiB)
 bot_display_name="PR-Agent" # product name shown in user-visible PR comments; host-only, repo settings and comment args cannot set it
 # models

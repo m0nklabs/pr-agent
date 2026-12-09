@@ -1694,13 +1694,17 @@ class PRReviewer:
         not a model failure, so the run must not go red and the reviewer must not
         raise: it reports a no-op review carrying ``no_reviewable_files`` so the
         poster can render an explicit "nothing to review" message.
+
+        ``security_concerns`` must be a NEGATIVE verdict: ``is_value_no()`` keys
+        the "Possible security concern" label off this field and only accepts a
+        bare ``no``/``none``/``false`` — so a sentence, or ``No.`` with a period,
+        would label every lockfile-only PR as a security risk.
         """
         return (
             "review:\n"
             "  key_issues_to_review: []\n"
             "  no_reviewable_files: true\n"
-            "  security_concerns: |\n"
-            "    No reviewable files in this PR.\n"
+            "  security_concerns: No\n"
         )
 
     def _review_progress_body(self, line: str) -> str:

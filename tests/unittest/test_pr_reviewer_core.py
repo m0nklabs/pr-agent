@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import yaml
 from atlassian.bitbucket import Bitbucket
 from requests.exceptions import ReadTimeout, RequestException
 from starlette_context import request_cycle_context
@@ -945,7 +946,7 @@ async def test_prepare_prediction_keeps_incremental_review_compatible_with_tuple
 
 
 @pytest.mark.asyncio
-async def test_prepare_prediction_skips_when_all_changed_files_are_filtered():
+async def test_prepare_prediction_reports_noop_when_all_changed_files_are_filtered():
     reviewer = _make_prediction_reviewer()
     reviewer._get_prediction = AsyncMock(return_value=_VALID_PREDICTION)
 
@@ -953,7 +954,20 @@ async def test_prepare_prediction_skips_when_all_changed_files_are_filtered():
         await reviewer._prepare_prediction("model")
 
     assert reviewer.patches_diff == ""
-    assert reviewer.prediction is None
+    # PR-PIET fork: upstream leaves the prediction unset and skips silently. The
+    # fork records a no-op review instead, because PR-Piet runs with
+    # publish_output=false and reads the review JSON from the action output: the
+    # marker is what lets its wrapper tell "nothing to review" apart from "the
+    # model produced nothing" and render an explicit message instead of a red run.
+    review = yaml.safe_load(reviewer.prediction)["review"]
+    assert review["no_reviewable_files"] is True
+    assert review["key_issues_to_review"] == []
+    # PR-PIET fork: `security_concerns` must be a "no" verdict. `is_value_no()`
+    # keys the "Possible security concern" label off this field, so a sentence
+    # here would label every lockfile-only PR as a security risk.
+    from pr_agent.algo.utils import is_value_no
+
+    assert is_value_no(review["security_concerns"])
     reviewer._get_prediction.assert_not_awaited()
 
 
@@ -1992,7 +2006,7 @@ async def test_run_removes_its_progress_comment_when_quiet_output_suppresses_rev
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider_filters_files", [True, False], ids=["provider-filter", "shared-filter"])
-async def test_run_skips_without_recording_failure_when_all_changed_files_are_filtered(
+async def test_run_reports_noop_without_recording_failure_when_all_changed_files_are_filtered(
     monkeypatch, provider_filters_files,
 ):
     from pr_agent.commands import pr_reviewer as pr_reviewer_module
@@ -2010,6 +2024,7 @@ async def test_run_skips_without_recording_failure_when_all_changed_files_are_fi
     reviewer.incremental = SimpleNamespace(is_incremental=False)
     reviewer.vars = {}
     reviewer.prediction = None
+    reviewer._get_prediction = AsyncMock(return_value=_VALID_PREDICTION)
 
     async def fake_retry(prepare_fn, model_type=None, git_provider=None):
         await prepare_fn("primary-model")
@@ -2042,7 +2057,17 @@ async def test_run_skips_without_recording_failure_when_all_changed_files_are_fi
     extract_tickets.assert_not_awaited()
     git_provider.publish_comment.assert_called_once_with("Preparing review...", is_temporary=True)
     git_provider.remove_comment.assert_called_once_with(progress_comment)
-    git_provider.publish_persistent_comment.assert_not_called()
+    # PR-PIET fork: upstream posts nothing at all here. The fork publishes a
+    # schema-valid no-op review, because PR-Piet runs with publish_output=false
+    # and reads the review JSON from the action output: the marker is what lets
+    # its wrapper render "nothing to review" instead of a red run with a
+    # misleading reason.
+    noop_review = yaml.safe_load(reviewer.prediction)["review"]
+    assert noop_review["no_reviewable_files"] is True
+    assert noop_review["key_issues_to_review"] == []
+    git_provider.publish_persistent_comment.assert_called_once()
+    assert "No reviewable files</strong>: True" in git_provider.publish_persistent_comment.call_args.args[0]
+    reviewer._get_prediction.assert_not_awaited()
 
 
 @pytest.mark.asyncio

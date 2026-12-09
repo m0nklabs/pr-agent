@@ -56,6 +56,16 @@ COMMAND_SPECS: dict[str, CommandSpec] = {
         PRReviewer, check_run="review", takes_comment_id=True,
         plain_diff_markdown=True, json_output="review",
     ),
+    # PR-PIET: /review2 = manual second opinion. The caller (pr-piet's reusable
+    # workflow, tier-2 job) sets config.model to the tier-2 model, so the alias
+    # only has to select the review command. Without this entry pr-agent logs
+    # "Unknown command: review2"; a host-side rewrite of the event payload does
+    # not work, because actions/runner re-materialises event.json before every
+    # action step (ExecutionContext.WriteWebhookPayload, ActionRunner.cs).
+    "review2": CommandSpec(
+        PRReviewer, check_run="review", takes_comment_id=True,
+        plain_diff_markdown=True, json_output="review",
+    ),
     "describe": CommandSpec(
         PRDescription, check_run="describe",
         plain_diff_markdown=True, json_output="describe",

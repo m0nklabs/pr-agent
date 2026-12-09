@@ -3561,8 +3561,15 @@ class LiteLLMAIHandler(BaseAiHandler):
                 # reasoning.max_tokens can be specified" (measured 2026-10-27 on
                 # openrouter/z-ai/glm-5.3-flash). The token budget wins, mirroring
                 # _apply_openrouter_request_controls for true OpenRouter routes.
-                _cfg_reasoning_max_tokens = self._coerce_token_value(
-                    get_settings().config.get("reasoning_max_tokens", 0)
+                # Our key targets the openai/-routed gateway path only. Scoping it
+                # to that route keeps upstream's openrouter.reasoning_effort working
+                # for genuine OpenRouter models, which have their own budget key
+                # (openrouter.reasoning_max_tokens) handled elsewhere.
+                _cfg_reasoning_max_tokens = (
+                    self._coerce_token_value(
+                        get_settings().config.get("reasoning_max_tokens", 0)
+                    )
+                    if model.startswith("openai/") else 0
                 )
                 if _cfg_reasoning_max_tokens > 0:
                     get_logger().info(

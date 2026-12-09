@@ -1,6 +1,6 @@
 import re
 from types import SimpleNamespace
-from unittest.mock import MagicMock, PropertyMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from github import GithubException
@@ -744,10 +744,21 @@ async def test_clean_commits_are_not_reviewed_again_when_their_comments_are_not_
 async def test_commits_with_only_filtered_files_count_as_reviewed(settings, monkeypatch):
     host = _Host([A, B])
     host.outcomes = {A.sha: FILTERED}
+    model_call = AsyncMock()
+    monkeypatch.setattr(PRReviewer, "_get_prediction", model_call)
+
     assert await host.run(monkeypatch) == _shas(A, B)
     assert await host.run(monkeypatch) == []
-    [record] = host.records()
-    assert set(parse_commit_review_records(record.body)[0]) == {A.sha}
+    model_call.assert_not_awaited()
+    # PR-PIET fork: upstream skips the filtered commit silently and only records
+    # it. The fork gives it a no-op review carrying no_reviewable_files, because
+    # PR-Piet runs with publish_output=false and reads the review JSON from the
+    # action output: the marker is what lets its wrapper render "nothing to
+    # review" instead of a red run with a misleading reason. That review carries
+    # the reviewed-commit marker, which is what keeps A out of the next run.
+    [review] = [comment.body for comment in host.comments if "Review of commit `aaaaaaa`" in comment.body]
+    assert "No reviewable files</strong>: True" in review
+    assert parse_commit_review_records(review) == ({A.sha: _fingerprint(A.sha)}, {}, False)
 
 
 @pytest.mark.asyncio

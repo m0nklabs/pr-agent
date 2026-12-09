@@ -318,10 +318,6 @@ def inject_artifact_context() -> None:
         by_command = {command: contexts for command, contexts in by_command.items() if contexts}
         if not by_command:
             return
-        # The artifact is built from PR-controlled code and must never share the trust level of
-        # the operator's own instructions. It is therefore never appended to extra_instructions
-        # for any command; each targeted command reads its own entry and renders it as a separate
-        # untrusted prompt section (see the artifact_context blocks in the prompt templates).
         _artifact_context.set(by_command)
         get_logger().info(f"Injected artifact context into commands: {sorted(by_command)}")
     except (OSError, ValueError, TypeError) as e:
