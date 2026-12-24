@@ -81,3 +81,19 @@ def test_missing_or_malformed_marker_yields_none():
     assert newest_pr_piet_findings_state(["plain", ""]) is None
     assert parse_pr_piet_findings_state("<!-- pr-piet-findings:v1 {not json} -->") is None
     assert parse_pr_piet_findings_state(_marker([])) is None
+
+def test_dismissed_thread_overrides_pr_piet_marker_finding_by_body():
+    from pr_agent.algo.findings import Finding
+
+    state = parse_pr_piet_findings_state(_marker([{
+        "id": "pkg/other.py::[backlog] Rename helper", "state": "active",
+        "path": "pkg/other.py", "start_line": 3, "end_line": 3,
+        "header": "[backlog] Rename helper", "content": "Name is misleading.",
+    }]))
+    dismissed = Finding(path="pkg/other.py",
+                        body="**[backlog] Rename helper**\n\nName is misleading.",
+                        line_start=3, line_end=3, reply="Won't fix: public API.")
+    entries = json.loads(render_previous_findings(state, 8000, [dismissed]))
+    assert [entry["state"] for entry in entries] == ["dismissed"]
+    assert entries[0]["reply"] == "Won't fix: public API."
+    assert entries[0]["issue_header"] == "[backlog] Rename helper"

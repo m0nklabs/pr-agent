@@ -42,6 +42,21 @@ carries it, and the prompt asks for a best-effort replacement under the same
      comments, so the fork parses review bodies too. Used by
      `_load_previous_findings_context` as a fallback after upstream's route.
 4. `pr_agent/git_providers/github_provider.py`
+5. `pr_agent/commands/pr_reviewer.py` + `pr_agent/algo/review_finding_state.py` — **dismissed threads on the PR-Piet fallback (2026-12-24)**
+   - PR-Piet runs with `config.publish_output=false`, so upstream's
+     `_review_finding_state_enabled()` is false and the PR-Piet fallback
+     (`_load_pr_piet_findings_state()` -> `render_previous_findings(state, max_chars)`)
+     never received human-resolved threads. A finding whose thread was answered
+     and resolved stayed `active` and was repeated every round (measured on
+     m0nklabs/pr-piet #31, 2026-12-24).
+   - The fallback now passes `_load_dismissed_key_issues()` too, and
+     `render_previous_findings` matches a dismissed thread against a stored
+     PR-Piet finding by its path+body fingerprint (PR-Piet ids are
+     `path::header`, not the fingerprint), so the dismissed entry replaces the
+     active one.
+   - pr-piet side: `submit_review.py` adds the upstream
+     `<!-- pr-agent-key-issue-location: <12 hex> -->` marker to its inline
+     comments, which `_load_dismissed_key_issues` requires.
    - `get_previous_review` falls back to formal **review** bodies as the
      incremental anchor when no issue comment carries a pr-agent marker
      (PR-Piet deletes the guide comment). Uses upstream's authorship check and
