@@ -1681,6 +1681,7 @@ class PRReviewer:
             # (it must fall back to another model).
             get_logger().info(f"PR has no analyzable files: {self.pr_url}, reporting a no-op review")
             self.prediction = self._no_reviewable_files_prediction()
+            self._review_done = True
         else:
             get_logger().warning(f"Empty diff for PR: {self.pr_url}")
             raise FallbackEligibleError(f"No PR diff fits the /review request for {model}")

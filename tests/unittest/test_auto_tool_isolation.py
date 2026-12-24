@@ -9,6 +9,7 @@ pr_description raised).
 
 import pytest
 
+from pr_agent.git_providers.github_provider import IncompletePullRequestFilesError
 from pr_agent.servers.github_action_runner import _run_auto_command
 
 
@@ -57,5 +58,5 @@ async def test_non_fatal_tool_still_runs_when_healthy():
 
 async def test_incomplete_files_error_stays_fatal_even_when_not_fatal():
     """That error publishes its own comment and must still fail the run."""
-    with pytest.raises(Exception):
+    with pytest.raises(IncompletePullRequestFilesError):
         await _run_auto_command(_IncompleteTool, "url", fatal=False)

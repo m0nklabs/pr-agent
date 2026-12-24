@@ -95,13 +95,13 @@ def test_command_takes_comment_id(spelling, expected):
 
 def test_cli_command_sets_match_the_registry():
     assert _PLAIN_DIFF_MARKDOWN_COMMANDS == {
-        "review", "review_pr",
+        "review", "review_pr", "review2",
         "describe", "describe_pr",
         "improve", "improve_code",
         "ask", "ask_question",
         "config", "settings", "help",
     }
-    assert _JSON_REVIEW_COMMANDS == {"review", "review_pr", "improve", "improve_code"}
+    assert _JSON_REVIEW_COMMANDS == {"review", "review_pr", "review2", "improve", "improve_code"}
     assert _JSON_DESCRIBE_COMMANDS == {"describe", "describe_pr"}
     assert _JSON_LABEL_COMMANDS == {"generate_labels"}
 

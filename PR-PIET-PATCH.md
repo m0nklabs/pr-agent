@@ -27,111 +27,174 @@ carries it, and the prompt asks for a best-effort replacement under the same
      bug.
    - The `issue_header` schema field requires one of `[verified-bug]` /
      `[hypothetical]` / `[backlog]`, because the verdict grader keys on it.
+   - The template is rendered with StrictUndefined, so every renderer must
+     supply `require_suggested_fix`: `PRReviewer` sets it in `self.vars`
+     (string-safe coercion) and `tests/unittest/test_repo_context.py` includes
+     it in the prompt variables used for the render test.
 2. `pr_agent/agent/command_registry.py`
-   - `"review2": CommandSpec(PRReviewer, ...)` — the manual second-opinion
-     alias. The caller (PR-Piet's reusable workflow, tier-2 job) sets
-     `config.model` to the tier-2 model, so the alias only has to select the
-     review command. Without the entry pr-agent logs `Unknown command: review2`;
-     a host-side rewrite of the event payload does not work because
-     actions/runner re-materialises `event.json` before every action step
-     (`ExecutionContext.WriteWebhookPayload`, `ActionRunner.cs`).
-3. `pr_agent/algo/review_finding_state.py`
+   - `"review2": CommandSpec(PRReviewer, check_run="review", takes_comment_id=True,
+     plain_diff_markdown=True, json_output="review")` — the manual second-opinion
+     alias, a full alias of `review`. The caller (PR-Piet's reusable workflow,
+     tier-2 job) sets `config.model` to the tier-2 model, so the alias only has
+     to select the review command. Without the entry pr-agent logs
+     `Unknown command: review2`; a host-side rewrite of the event payload does
+     not work because actions/runner re-materialises `event.json` before every
+     action step (`ExecutionContext.WriteWebhookPayload`, `ActionRunner.cs`).
+   - Because the CLI command sets are derived from the registry, upstream tests
+     that pin that matrix (`tests/unittest/test_cli_plain_diff_mode.py`,
+     `tests/unittest/test_command_registry.py`) list `review2` alongside the
+     other review aliases.
+3. `pr_agent/agent/pr_agent.py` — **`/review=<model>` parsing (2026-10-25)**
+   - The tokenizer keeps the first token intact, so `/review=z-ai/glm-5.3`
+     used to fail as `Unknown command`. The command dispatch strips the
+     `=<value>` suffix when the prefix names a registered command, leaving a
+     plain `/review`. The model itself is never taken from the raw comment
+     text: the caller validates it against the open-weights allowlist and sets
+     `config.model`; otherwise a comment could bypass the allowlist.
+4. `pr_agent/algo/review_finding_state.py`
    - `parse_pr_piet_findings_state` / `newest_pr_piet_findings_state`: PR-Piet
      runs with `publish_output=false` and writes its finding state into its own
      review body (`<!-- pr-piet-findings:v1 ... -->`). Upstream only reads issue
      comments, so the fork parses review bodies too. Used by
      `_load_previous_findings_context` as a fallback after upstream's route.
-4. `pr_agent/git_providers/github_provider.py`
+5. `pr_agent/git_providers/github_provider.py`
    - `get_previous_review` falls back to formal **review** bodies as the
      incremental anchor when no issue comment carries a pr-agent marker
      (PR-Piet deletes the guide comment). Uses upstream's authorship check and
      `_ensure_utc`.
-2. `pr_agent/commands/pr_reviewer.py` (was `pr_agent/tools/pr_reviewer.py` tot upstream 69c4becd)
-   - `self.vars` krijgt `'require_suggested_fix':
-     get_settings().pr_reviewer.get('require_suggested_fix', False)`
-     (string-safe gecoerceerd, zoals `is_true()`).
-3. `action.yaml` + `Dockerfile.github_action`
-   - `image: 'Dockerfile.github_action'` (from-source build) i.p.v.
-     `Dockerfile.github_action_dockerhub` (**CRUCIAAL**: de dockerhub-variant
-     is alleen `FROM pragent/pr-agent:github_action` — een prebuilt upstream
-     image van Docker Hub. Zonder deze wijziging komt de fork-broncode nóóit
-     in de container en heeft patch 1+2 geen effect; de settings zien de env-
-     var wél, maar het draaiende pr-agent-pakket kent het veld niet.)
-   - **Sync 2026-09-23:** upstream heeft `Dockerfile.github_action` verwijderd
-     (commit `e8077630`, "fold github_action Dockerfile ... into existing
-     definitions") en bouwt het GHA-image nu als target `github_action` in
-     `docker/Dockerfile` (uv-gebaseerd: `uv sync --frozen` uit
-     `pyproject.toml` + `uv.lock`, daarna `COPY pr_agent pr_agent`).
-     GitHub docker-actions kunnen geen `--target` meegeven, dus deze fork
-     houdt een standalone `Dockerfile.github_action` bij die de upstream
-     `base`-stage + `github_action`-stage 1:1 kopieert. **Keep-in-sync:
-     bij upstream-wijzigingen aan `docker/Dockerfile` die kopij herhalen.**
-     E2E-les (pr-piet-test PR #15, run 35859322161): zonder dit bestand faalt
-     de docker build met "Dockerfile.github_action: no such file or
-     directory" — de merge dropt het bestand geruisloos (fork wijzigde
-     action.yaml, upstream verwijderde het Dockerfile: geen conflict).
-4. `pr_agent/algo/ai_handlers/litellm_ai_handler.py` (commit `3934878`)
-   - Opt-in reasoning-budget voor OpenAI-compatibele gateway-modellen:
+   - `get_previous_review()` scans formal GitHub reviews (`pr.get_reviews()`)
+     alongside issue comments, wrapped in a light `_ReviewAnchor` because
+     reviews carry `submitted_at` rather than `created_at`. Without this branch
+     `/review -i` never found an anchor and every push ran a full review
+     (logged as "No previous review found, will review the entire PR").
+   - Interplay with PR-Piet: `submit_review.py` writes the identity marker
+     (`<!-- pr-agent:review:full -->` or `...:incremental -->`) into our plain
+     review body, derived from the fresh pr-agent comment.
+6. `pr_agent/commands/pr_reviewer.py`
+   - `self.vars` gets `'require_suggested_fix':
+     get_settings().pr_reviewer.get('require_suggested_fix', False)`,
+     string-safely coerced like `is_true()`, so an env value `"false"` is not
+     read as enabled.
+   - PR-Piet finding-state fallback: `_load_pr_piet_findings_state()` reads
+     review bodies through `review_finding_state` and renders previous findings
+     from them when upstream's persistent finding-state route yields nothing
+     (PR-Piet runs with `publish_output=false`).
+   - **No-op review for a PR with nothing analyzable.** When every changed file
+     is filtered out (or only deletion notices remain), `_prepare_prediction`
+     sets `self.prediction = self._no_reviewable_files_prediction()` and
+     `self._review_done = True` instead of going silent. The prediction is a
+     schema-valid review with `no_reviewable_files: true` and
+     `security_concerns: No` (a bare `No` because `is_value_no()` keys the
+     "Possible security concern" label off that field; a sentence or `No.`
+     would label every lockfile-only PR as a security risk). The run stays
+     clean and PR-Piet's `submit_review.py` can render an explicit "nothing to
+     review" message. A genuine empty diff with source files still raises
+     `FallbackEligibleError`, so the model fallback chain keeps working.
+     Upstream's equivalent skip branch also sets `_review_done = True`; the
+     fork's replacement branch has to set it too.
+7. `pr_agent/algo/output_models.py`
+   - `Review.no_reviewable_files: bool | None` — the schema field the no-op
+     review above carries, so the action reports a no-op review instead of
+     failing the run.
+8. `pr_agent/algo/ai_handlers/litellm_ai_handler.py` + `pr_agent/settings/configuration.toml`
+   - Opt-in reasoning budget for OpenAI-compatible gateway models:
      `config.reasoning_max_tokens > 0` → `extra_body.reasoning.max_tokens=N`
-     + logregel `Applying reasoning budget for {model}: reasoning.max_tokens={N}`.
-     Gate: alleen modellen met prefix `openai/`. **Upstream heeft (na de
-     litellm-refactor, 2026-09) wél native reasoning-budget, maar uitsluitend
-     via `openrouter.reasoning_max_tokens` in `_apply_openrouter_request_controls`,
-     dat alleen activeert voor `openrouter/`-modellen** — voor onze
-     `openai/`-gerouteerde gateway-modellen (`openai/z-ai/glm-5.3-flash`)
-     bestaat geen upstream-native equivalent, dus dit blok blijft nodig.
-     PR-Piet zet `config.reasoning_max_tokens=32000` (workflow-env).
+     plus the log line `Applying reasoning budget for {model}: reasoning.max_tokens={N}`.
+     Gate: only models with prefix `openai/`.
+     **Upstream has native reasoning-budget support since the litellm refactor
+     (2026-09), but only via `openrouter.reasoning_max_tokens` in
+     `_apply_openrouter_request_controls`, which activates only for
+     `openrouter/` models** — our gateway models routed as
+     `openai/z-ai/glm-5.3-flash` have no upstream-native equivalent, so this
+     block stays. `reasoning_max_tokens` and `reasoning_effort` are mutually
+     exclusive downstream (OpenAI-compatible gateways reject both), so when the
+     budget is active it suppresses `reasoning_effort` for that `openai/`
+     route only; upstream's `openrouter.reasoning_effort` still works for
+     genuine `openrouter/` models. PR-Piet sets
+     `config.reasoning_max_tokens=32000` through the workflow env.
+   - `config.additional_streaming_models` (list of model names, or an
+     env-style string) extends `STREAMING_REQUIRED_MODELS`, so an operator can
+     opt a gateway model into streaming without a code change — e.g. reasoning
+     models whose long generations outlive a provider's non-streaming wall
+     (OpenRouter ~600 s, measured 2026-10-27).
+   - Both keys are declared in `[config]` of `configuration.toml` with one-line
+     comments under 160 characters.
+     `config.reasoning_max_tokens` is host-only for comment/CLI arguments
+     (`CLI_HOST_ONLY_KEYS_BY_SECTION["config"]`), matching the boundary on
+     `config.reasoning_effort` and `openrouter.reasoning_max_tokens` because it
+     raises model spend; a repository `.pr_agent.toml` may still set it.
+     `config.additional_streaming_models` stays comment-overridable and is
+     listed in the `COMMENT_OVERRIDABLE_KEYS` ledger in
+     `tests/unittest/test_config_comment_overrides.py`.
+   - `docs/docs/usage-guide/configuration_reference.md` is generated from
+     `configuration.toml`; regenerate it when these keys change.
+     `tests/unittest/test_config_reference.py` pins the active-key count
+     (currently 307) and the 160-character description limit.
+9. `pr_agent/servers/github_action_runner.py`
+   - `_run_auto_command(command_class, pr_url, *, fatal=True)`: the review keeps
+     `fatal=True` (a model failure must be a red run, never a silent
+     degradation). `auto_describe` runs with `fatal=False`: the runner executes
+     every enabled command inside one step, and an exception from the auxiliary
+     describe command used to abort the step before the review ran (measured
+     2026-11-08 on `m0nklabs/lastsync#6`, a `.gitignore`-only PR where the
+     filtered empty diff made `/describe` raise). Auxiliary failures are now
+     logged and the remaining commands continue.
+10. `action.yaml` + `Dockerfile.github_action`
+    - `image: 'Dockerfile.github_action'` (from-source build) instead of
+      `Dockerfile.github_action_dockerhub` (**CRUCIAL**: the dockerhub variant
+      is only `FROM pragent/pr-agent:github_action` — a prebuilt upstream image
+      from Docker Hub. Without this change the fork source never enters the
+      container and the prompt patch plus the `require_suggested_fix` setting
+      have no effect; the settings see the env var, but the running pr-agent
+      package does not know the field.)
+    - **Sync 2026-09-23:** upstream deleted `Dockerfile.github_action` (commit
+      `e8077630`, "fold github_action Dockerfile ... into existing
+      definitions") and now builds the GHA image as target `github_action` in
+      `docker/Dockerfile` (uv-based: `uv sync --frozen` from `pyproject.toml` +
+      `uv.lock`, then `COPY pr_agent pr_agent`). GitHub docker-actions cannot
+      pass `--target`, so this fork keeps a standalone
+      `Dockerfile.github_action` that copies upstream's `base` stage and
+      `github_action` stage 1:1. **Keep in sync: when upstream changes
+      `docker/Dockerfile`, mirror the change here.** E2E lesson (pr-piet-test
+      PR #15, run 35859322161): without this file the docker build fails with
+      "Dockerfile.github_action: no such file or directory" — the merge drops
+      the file silently (fork changed action.yaml, upstream deleted the
+      Dockerfile: no conflict).
+11. `.github/workflows/pr-piet.yml`
+    - The fork's own caller workflow for PR-Piet on this repository (single-call
+      review, tier-2 disabled, same concurrency grouping as the other callers).
 
-5. `pr_agent/agent/pr_agent.py` — **`/review2`-alias (2026-10-03)**
-   - `command2class["review2"] = PRReviewer`: pr-piet's tier-2 job draait
-     dezelfde action met `config.model = model_tier2`, dus de alias hoeft
-     alleen de review-tool te kiezen. Zonder de alias logt de container
-     `Unknown command: review2` en wordt de job rood.
-   - **Waarom geen workflow-side oplossing:** een host-step die
-     `GITHUB_EVENT_PATH`'s `comment.body` naar `/review` herschrijft werkt
-     niet — actions/runner (v2.337.0) hermaterialiseert het event-bestand
-     vóór ÉLKE action-step uit het interne context-geheugen
-     (`ExecutionContext.WriteWebhookPayload`, `ActionRunner.cs:141`). Bewezen
-     in de E2E van pr-piet-test PR #19: host-log `comment.body → /review`,
-     container-log `Unknown command: review2`.
-   - Aanleiding: operator-besluit 2026-10-03 — tier 2 draait niet meer
-     automatisch, maar moet op verzoek kunnen (`/review2`).
+## Behavior
 
-6. `pr_agent/git_providers/github_provider.py` — **incrementeel anker in
-   formele reviews (2026-10-03)**
-   - `get_previous_review()` scant naast issue-comments nu ook **formele
-     GitHub-reviews** (`pr.get_reviews()`), gewikkeld in een lichte
-     `_ReviewAnchor` (reviews hebben `submitted_at`, geen `created_at`).
-   - Aanleiding: pr-piet verwijdert de pr-agent guide-comments bewust
-     (één-post-beleid) en post de review als formele review; zónder deze
-     tak vond `/review -i` nooit een anker en draaide élke push een
-     volledige review (gelogd als "No previous review found, will review
-     the entire PR").
-   - Samenspel met pr-piet: `submit_review.py` schrijft de identity-marker
-     (`<!-- pr-agent:review:full -->` of `...:incremental -->`) in onze
-     sobere review-body, afgeleid van de verse pr-agent-comment.
+- **Default (`pr_reviewer.require_suggested_fix = false`, upstream default):
+  identical to upstream.** The field is not asked of the model; no extra
+  tokens, no output change.
+- With `pr_reviewer.require_suggested_fix = true` (e.g. via GitHub Actions env
+  `pr_reviewer.require_suggested_fix: "true"`) the reviewer prompt asks the
+  model per key issue for the exact replacement code for
+  `start_line..end_line`. The field flows unchanged into the action output
+  (`github_action_config.enable_output=true`, key `review` →
+  `key_issues_to_review[].existing_code` / `improved_code`, the upstream names;
+  the PR-Piet wrapper reads both those and the older `suggested_fix`). The
+  rendered markdown body does not change (rendering reads only the known
+  fields).
+- A PR with nothing analyzable produces a no-op review with
+  `no_reviewable_files: true` and a clean `security_concerns: No` verdict
+  rather than a failed run.
 
-## Gedrag
+## Upstream sync procedure
 
-- **Default (`pr_reviewer.require_suggested_fix = false`, upstream-default):
-  identiek aan upstream.** Het veld wordt niet aan het model gevraagd; geen
-  extra tokens, geen output-wijziging.
-- Met `pr_reviewer.require_suggested_fix = true` (bijv. via GitHub Actions env
-  `pr_reviewer.require_suggested_fix: "true"`) vraagt de reviewer-prompt het
-  model per key-issue om de exacte vervangingscode voor
-  `start_line..end_line`. Het veld stroomt ongewijzigd door naar de
-  action-output (`github_action_config.enable_output=true`, key `review` →
-  `key_issues_to_review[].suggested_fix`). De gerenderde markdown-body verandert
-  niet (rendering leest alleen de bekende velden).
-
-## Upstream sync-procedure
-
-1. Sync de fork met upstream.
-2. Verifieer dat ALLE patches uit "Wijzigingen t.o.v. upstream" de merge
-   overleven — inclusief het bestand `Dockerfile.github_action`: git ziet
-   "fork wijzigt action.yaml / upstream verwijdert Dockerfile" als
-   non-overlapping en conflicteert NIET; de E2E docker-build is de enige
-   betrouwbare controle.
-3. Her-test: Jinja-render van `pr_reviewer_prompts.toml` met
-   `require_suggested_fix` true/false moet zonder `StrictUndefined`-errors
-   renderen, en E2E op `m0nklabs/pr-piet-test`.
+1. Sync the fork with upstream.
+2. Verify that ALL deltas from "Deltas from upstream" survive the merge —
+   including the file `Dockerfile.github_action`: git sees "fork changes
+   action.yaml / upstream deletes Dockerfile" as non-overlapping and does NOT
+   conflict; the E2E docker build is the only reliable check.
+3. Re-test: a Jinja render of `pr_reviewer_prompts.toml` with
+   `require_suggested_fix` true/false must render without `StrictUndefined`
+   errors; the config reference generator must reproduce
+   `configuration_reference.md` (and the active-key count in
+   `test_config_reference.py` must match); the targeted unit tests that pin
+   the fork deltas (`test_cli_plain_diff_mode.py`, `test_command_registry.py`,
+   `test_config_comment_overrides.py`, `test_config_reference.py`,
+   `test_repo_context.py`, `test_review_large_diff_chunking.py`) must pass;
+   and run E2E on `m0nklabs/pr-piet-test`.
