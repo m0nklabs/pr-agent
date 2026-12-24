@@ -40,7 +40,7 @@ COMMENT_OVERRIDABLE_KEYS = {
         "handle_push_trigger", "push_commands",
     }),
     "config": frozenset({
-        "additional_reasoning_effort_models", "allow_dynamic_context",
+        "additional_reasoning_effort_models", "additional_streaming_models", "allow_dynamic_context",
         "bot_user_indicators", "claude_adaptive_thinking_models_override",
         "claude_extended_thinking_models_override", "cli_mode", "custom_model_max_tokens",
         "custom_reasoning_model", "disable_auto_feedback", "duplicate_prompt_examples", "enable_ai_metadata",

@@ -24,6 +24,8 @@ See [Configuration options](../usage-guide/configuration_options.md#global-confi
 
 | Key | Default | Description |
 | --- | --- | --- |
+| `reasoning_max_tokens` | 0 | PR-PIET: reasoning token budget for openai/<id> routes (0 disables; mutually exclusive with reasoning_effort). |
+| `additional_streaming_models` | [] | PR-PIET: extra model ids forced to stream (list of model names; empty disables). |
 | `max_webhook_request_body_bytes` | 5242880 | maximum request body accepted by webhook servers (5 MiB) |
 | `bot_display_name` | "PR-Agent" | product name shown in user-visible PR comments; host-only, repo settings and comment args cannot set it |
 
