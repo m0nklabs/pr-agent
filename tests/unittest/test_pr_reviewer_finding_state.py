@@ -14,6 +14,7 @@ from pr_agent.algo.comment_identity import (
     comment_matches_identity,
     get_pr_review_comment_identifiers,
 )
+from pr_agent.algo.findings import Finding
 from pr_agent.algo.review_finding_state import (
     _render_resolved_section,
     normalize_finding,
@@ -1755,6 +1756,30 @@ def test_previous_findings_context_gives_the_model_its_earlier_wording(monkeypat
 
     monkeypatch.setitem(settings.pr_reviewer, "max_previous_findings_chars", 0)
     assert reviewer._load_previous_findings_context() == ""
+
+def test_pr_piet_fallback_context_includes_resolved_thread_reply(monkeypatch):
+    """PR-Piet sets publish_output=false, so the persisted-state route never runs;
+    the review-body fallback must still pass human-resolved threads as dismissed."""
+    settings = _settings(monkeypatch)
+    monkeypatch.setitem(settings.config, "publish_output", False)
+    marker = (
+        '<!-- pr-piet-findings:v1 {"findings":[{"id":"app.py::[backlog] X",'
+        '"state":"active","path":"app.py","start_line":2,"end_line":2,'
+        '"header":"[backlog] X","content":"The lock is never released."}]} -->'
+    )
+    provider = MagicMock()
+    provider.pr = SimpleNamespace(get_reviews=lambda: [SimpleNamespace(body=marker)])
+    reviewer = PRReviewer.__new__(PRReviewer)
+    reviewer.git_provider = provider
+    reviewer._load_dismissed_key_issues = MagicMock(return_value=[
+        Finding(path="app.py", body="**[backlog] X**\n\nThe lock is never released.",
+                line_start=2, line_end=2, reply="Released by the caller.")
+    ])
+
+    context = json.loads(reviewer._load_previous_findings_context())
+
+    assert [entry["state"] for entry in context] == ["dismissed"]
+    assert context[0]["reply"] == "Released by the caller."
 
 
 def test_render_previous_findings_skips_an_entry_larger_than_the_budget():

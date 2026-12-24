@@ -164,6 +164,32 @@ carries it, and the prompt asks for a best-effort replacement under the same
     - The fork's own caller workflow for PR-Piet on this repository (single-call
       review, tier-2 disabled, same concurrency grouping as the other callers).
 
+12. `pr_agent/commands/pr_reviewer.py` + `pr_agent/algo/review_finding_state.py` + `pr_agent/algo/inline_comment_dedup.py` — **dismissed threads on the PR-Piet route (2026-12-24)**
+    - PR-Piet runs with `config.publish_output=false`, so upstream's
+      `_review_finding_state_enabled()` is false: `_load_previous_findings_context`
+      took the PR-Piet fallback and never passed the human-resolved threads.
+      A finding whose thread was answered and resolved stayed `active` in the
+      review-body state and was repeated every round (measured on
+      m0nklabs/pr-piet #31, 2026-12-24).
+    - The fallback now passes `_load_dismissed_key_issues()` (no gate on
+      publish_output; it walks `_iter_review_threads()` and requires resolved,
+      authored_by_agent and the location marker) into
+      `render_previous_findings(state, max_chars, dismissed)`, and a dismissed
+      thread replaces a stored PR-Piet finding by its path+body fingerprint too
+      (PR-Piet ids are `path::header`, not the fingerprint).
+    - `_strip_markers` also removes PR-Piet's trailing
+      `<!-- pr-piet-tier:N -->` provenance marker: without that the dismissed
+      body differed from the stored `**header**\n\ncontent` body and the
+      fingerprints never matched (measured on m0nklabs/pr-agent #2 review
+      6500196117: 698c2e3bbc81 vs 3205564399a0).
+    - pr-piet side: `submit_review.py` adds the upstream
+      `<!-- pr-agent-key-issue-location: <12 hex> -->` marker to its inline
+      comments, which `_load_dismissed_key_issues` requires. Threads created
+      before that deploy carry no marker and are not read as dismissed.
+    - Tests: `test_render_previous_findings.py` uses the captured real PR-Piet
+      comment + review state marker; `test_pr_reviewer_finding_state.py` pins
+      the fallback passing the dismissed list.
+
 ## Behavior
 
 - **Default (`pr_reviewer.require_suggested_fix = false`, upstream default):

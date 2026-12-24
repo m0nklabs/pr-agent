@@ -1361,7 +1361,10 @@ class PRReviewer:
         state = self._load_pr_piet_findings_state()
         if state is None:
             return ""
-        return render_previous_findings(state, max_chars)
+        # Human-resolved threads are dismissed findings on this route too: the fork's
+        # PR-Piet wrapper posts its own inline comments, so without passing them the
+        # state alone kept reporting an answered, resolved finding as active.
+        return render_previous_findings(state, max_chars, self._load_dismissed_key_issues())
 
     def _load_dismissed_key_issues(self) -> list[Finding]:
         """Return inline key issues whose threads indicate an eligible dismissal, newest first.

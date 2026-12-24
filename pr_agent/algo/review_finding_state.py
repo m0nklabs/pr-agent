@@ -390,8 +390,17 @@ def render_previous_findings(
             if reply:
                 normalized["reply"] = reply
             dismissed_by_id.setdefault(normalized["finding_id"], normalized)
+    def is_dismissed(finding: Mapping[str, Any]) -> bool:
+        if finding.get("finding_id") in dismissed_by_id:
+            return True
+        # PR-Piet embeds its own finding ids in the review body ("path::header")
+        # while a dismissed thread is fingerprinted from path + body; match both
+        # so a human-resolved thread also overrides a stored active finding.
+        normalized = normalize_finding(finding)
+        return normalized is not None and normalized["finding_id"] in dismissed_by_id
+
     findings = [finding for finding in (state or {}).get("findings", [])
-                if finding.get("finding_id") not in dismissed_by_id]
+                if not is_dismissed(finding)]
     active = [finding for finding in findings if finding.get("state") == "ACTIVE"]
     active.sort(key=lambda finding: str(finding.get("last_seen") or ""), reverse=True)
     resolved = [finding for finding in findings if finding.get("state") == "RESOLVED"]
