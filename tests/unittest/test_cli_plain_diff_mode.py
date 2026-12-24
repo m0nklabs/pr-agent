@@ -68,6 +68,7 @@ _OUTPUT_OPTION_PREFIXES = [
 _MARKDOWN_COMMANDS = [
     "review",
     "review_pr",
+    "review2",
     "describe",
     "describe_pr",
     "improve",
