@@ -52,6 +52,11 @@ KEY_ISSUE_LOCATION_MARKER_RE = re.compile(
     rf"\[pr-agent-key-issue-location: ([a-f0-9]{{12}})\]: {_MARKER_URL}"
 )
 _MARKER_RES = (BODY_MARKER_RE, CODE_MARKER_RE, KEY_ISSUE_LOCATION_MARKER_RE)
+# PR-Piet (m0nklabs/pr-piet) appends its tier as the last line of every inline
+# finding comment. It is provenance, not finding text: the stored PR-Piet state
+# ("**header**\n\ncontent") has no tier marker, so keeping it would fingerprint
+# a human-resolved thread differently and it would never match its stored finding.
+PR_PIET_TIER_MARKER_RE = re.compile(r"<!--\s*pr-piet-tier:\s*\d+\s*-->")
 
 # Info string of the fix block a review finding carries when it is not committable. Its second word
 # keeps it apart from a code block in the finding's own text.
@@ -89,6 +94,7 @@ def _strip_markers(body: str) -> str:
     body = BODY_MARKER_RE.sub("", body or "")
     body = CODE_MARKER_RE.sub("", body)
     body = KEY_ISSUE_LOCATION_MARKER_RE.sub("", body)
+    body = PR_PIET_TIER_MARKER_RE.sub("", body)
     return body
 
 

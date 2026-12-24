@@ -42,6 +42,10 @@ carries it, and the prompt asks for a best-effort replacement under the same
      comments, so the fork parses review bodies too. Used by
      `_load_previous_findings_context` as a fallback after upstream's route.
 4. `pr_agent/git_providers/github_provider.py`
+   - `get_previous_review` falls back to formal **review** bodies as the
+     incremental anchor when no issue comment carries a pr-agent marker
+     (PR-Piet deletes the guide comment). Uses upstream's authorship check and
+     `_ensure_utc`.
 5. `pr_agent/commands/pr_reviewer.py` + `pr_agent/algo/review_finding_state.py` — **dismissed threads on the PR-Piet fallback (2026-12-24)**
    - PR-Piet runs with `config.publish_output=false`, so upstream's
      `_review_finding_state_enabled()` is false and the PR-Piet fallback
@@ -56,11 +60,11 @@ carries it, and the prompt asks for a best-effort replacement under the same
      active one.
    - pr-piet side: `submit_review.py` adds the upstream
      `<!-- pr-agent-key-issue-location: <12 hex> -->` marker to its inline
-     comments, which `_load_dismissed_key_issues` requires.
-   - `get_previous_review` falls back to formal **review** bodies as the
-     incremental anchor when no issue comment carries a pr-agent marker
-     (PR-Piet deletes the guide comment). Uses upstream's authorship check and
-     `_ensure_utc`.
+     comments, which `_load_dismissed_key_issues` requires; its trailing
+     `<!-- pr-piet-tier:N -->` provenance marker is stripped by
+     `_strip_markers` so the dismissed body equals the stored
+     `**header**\n\ncontent` body (measured: 698c2e3bbc81 vs 3205564399a0
+     before, equal after).
 2. `pr_agent/commands/pr_reviewer.py` (was `pr_agent/tools/pr_reviewer.py` tot upstream 69c4becd)
    - `self.vars` krijgt `'require_suggested_fix':
      get_settings().pr_reviewer.get('require_suggested_fix', False)`
