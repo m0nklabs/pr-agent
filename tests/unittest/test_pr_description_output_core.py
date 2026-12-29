@@ -594,6 +594,38 @@ class TestPrepareAnswer:
         # Bullet readability: single newline before "-" becomes double newline.
         assert "Intro\n\n- one\n\n- two" in body
 
+    @pytest.mark.parametrize(
+        ("data", "expected"),
+        [
+            (
+                {"title": "t", "description": [{"summary": "dict item"}, "Second line"]},
+                "{'summary': 'dict item'}, Second line",
+            ),
+            (
+                {"title": "t", "description": {"summary": "dict summary"}},
+                "{'summary': 'dict summary'}",
+            ),
+            (
+                {"title": "t", "type": [{"label": "Bug fix"}, None], "description": "d"},
+                "{'label': 'Bug fix'}, None",
+            ),
+            (
+                {"title": "t", "labels": [None, {"name": "bug"}], "description": "d"},
+                "None, {'name': 'bug'}",
+            ),
+        ],
+        ids=["description-list-with-dict", "description-dict", "type-list-with-dict", "labels-list-with-dict"],
+    )
+    @patch("pr_agent.commands.pr_description.get_settings")
+    def test_schema_invalid_values_render_without_crashing(self, mock_get_settings, data, expected):
+        """business-tycoon #24: schema-invalid describe output crashed on dict.rstrip."""
+        mock_get_settings.return_value = _settings()
+        obj = self._obj(data)
+
+        _, body, _ = obj._prepare_pr_answer()
+
+        assert expected in body
+
     @patch("pr_agent.commands.pr_description.get_settings")
     def test_diagram_section_uses_header_enum(self, mock_get_settings):
         mock_get_settings.return_value = _settings()

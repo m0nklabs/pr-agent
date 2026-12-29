@@ -190,6 +190,16 @@ carries it, and the prompt asks for a best-effort replacement under the same
       comment + review state marker; `test_pr_reviewer_finding_state.py` pins
       the fallback passing the dismissed list.
 
+13. `pr_agent/commands/pr_description.py`
+    - `_prepare_pr_answer` renders schema-invalid list values without crashing:
+      `_join_list_value` stringifies non-string items instead of calling
+      `.rstrip()` on them, and a non-string `description` is coerced with
+      `str()`. Origin: m0nklabs/business-tycoon #24 (2026-12-28), where
+      deepseek-v4.1-flash-1214 emitted a schema-invalid description, the schema
+      validator logged a warning, and rendering raised
+      `'dict' object has no attribute 'rstrip'`, recording a command failure
+      that failed the whole action.
+
 ## Behavior
 
 - **Default (`pr_reviewer.require_suggested_fix = false`, upstream default):

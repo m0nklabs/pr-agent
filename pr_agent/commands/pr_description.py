@@ -1190,6 +1190,15 @@ class PRDescription:
 
         return title, body
 
+    @staticmethod
+    def _join_list_value(value: list) -> str:
+        """Join list items as text without assuming every item is a string.
+
+        Schema-invalid model output is warned about in ``_prepare_data`` but still
+        rendered, so a non-string item (dict, None, int) must not crash on rstrip.
+        """
+        return ', '.join(v.rstrip() if isinstance(v, str) else str(v) for v in value)
+
     def _prepare_pr_answer(self) -> tuple[str, str, str]:
         """
         Prepare the PR description based on the AI prediction data.
@@ -1260,14 +1269,16 @@ class PRDescription:
                 if value is None:
                     value = ''
                 if isinstance(value, list):
-                    value = ', '.join(v.rstrip() for v in value)
+                    value = self._join_list_value(value)
+                elif not isinstance(value, str):
+                    value = str(value)
                 # Makes the bullet points more readable by adding double space
                 value = value.replace('\n-', '\n\n-').strip()
                 pr_body += f"{value}\n"
             else:
                 # if the value is a list, join its items by comma
                 if isinstance(value, list):
-                    value = ', '.join(v.rstrip() for v in value)
+                    value = self._join_list_value(value)
                 pr_body += f"{value}\n"
             if idx < len(self.data) - 1:
                 pr_body += "\n\n___\n\n"
